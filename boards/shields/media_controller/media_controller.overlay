@@ -94,6 +94,7 @@
         smoothing-ms = <40>;
         poll-interval-ms = <10>;       // while tilted
         idle-poll-interval-ms = <30>;  // at rest
+        encoder-lockout-ms = <250>;    // ignore new tilts while the knob turns
         // arrow-layer defaults to 1, matching arrow_layer in the keymap.
     };
 

@@ -23,6 +23,9 @@
  * analog_joystick_update_mouse_move(). `deadzone`, `max-speed`, `expo`
  * and `smoothing-ms` in the devicetree node will likely still need
  * tuning per joystick module.
+ *
+ * Both modes only start moving on a tilt that lasts and isn't happening
+ * alongside the encoder turning - see analog_joystick_tilt_accepted().
  */
 
 #define DT_DRV_COMPAT zmk_analog_joystick
@@ -39,6 +42,8 @@
 #include <dt-bindings/zmk/hid_usage_pages.h>
 #include <zmk/hid.h>
 #include <zmk/endpoints.h>
+#include <zmk/event_manager.h>
+#include <zmk/events/sensor_event.h>
 #include <zmk/keymap.h>
 
 LOG_MODULE_REGISTER(analog_joystick, CONFIG_INPUT_LOG_LEVEL);
@@ -53,6 +58,7 @@ struct analog_joystick_config {
     uint16_t full_deflection;
     uint16_t poll_interval_ms;
     uint16_t idle_poll_interval_ms;
+    uint16_t encoder_lockout_ms;
     uint8_t arrow_layer;
 };
 
@@ -88,6 +94,8 @@ struct analog_joystick_data {
     int64_t last_poll_ms;
     uint32_t x_arrow_key;
     uint32_t y_arrow_key;
+    /* Consecutive polls tilted past the deadzone while not yet moving. */
+    uint8_t tilt_polls;
 
     /* Incremental, non-blocking boot calibration state. */
     int32_t calibration_sum_x;
@@ -149,6 +157,13 @@ struct analog_joystick_data {
  */
 #define STUCK_RECOVER_MS 1500
 
+/*
+ * Polls in a row a tilt must last before it starts any movement (at the
+ * 10ms fast poll rate, 3 polls = 20ms of added latency). See
+ * analog_joystick_tilt_accepted().
+ */
+#define TILT_CONFIRM_POLLS 3
+
 /* Fixed-point scale used by the mouse-mode speed math. */
 #define Q16_ONE 65536
 
@@ -166,7 +181,6 @@ static int analog_joystick_read(const struct adc_dt_spec *spec, int32_t *out) {
     struct adc_sequence sequence = {
         .buffer = &buf,
         .buffer_size = sizeof(buf),
-        .oversampling = ADC_OVERSAMPLING,
     };
 
     int err = adc_sequence_init_dt(spec, &sequence);
@@ -174,6 +188,10 @@ static int analog_joystick_read(const struct adc_dt_spec *spec, int32_t *out) {
         LOG_ERR("Failed to init ADC sequence: %d", err);
         return err;
     }
+
+    /* Must come after adc_sequence_init_dt(), which overwrites this field
+     * with the channel's devicetree value (0 here). */
+    sequence.oversampling = ADC_OVERSAMPLING;
 
     err = adc_read(spec->dev, &sequence);
     if (err < 0) {
@@ -519,6 +537,56 @@ static void analog_joystick_update_mouse_move(struct analog_joystick_data *data,
     }
 }
 
+/* Uptime of the last encoder step. Written from the sensor event, which
+ * runs on the same system work queue as the polling below. */
+static uint32_t last_encoder_ms;
+
+static int analog_joystick_sensor_listener(const zmk_event_t *eh) {
+    if (as_zmk_sensor_event(eh) != NULL) {
+        last_encoder_ms = k_uptime_get_32();
+    }
+    return ZMK_EV_EVENT_BUBBLE;
+}
+
+ZMK_LISTENER(analog_joystick, analog_joystick_sensor_listener);
+ZMK_SUBSCRIPTION(analog_joystick, zmk_sensor_event);
+
+/*
+ * Decides whether this poll's deflection may drive movement. Turning the
+ * volume knob could make the stick read as briefly tilted, and a single
+ * such sample used to be enough for an arrow-key press. So a tilt that
+ * isn't moving anything yet must:
+ *
+ * - last TILT_CONFIRM_POLLS polls, which drops one-off ADC glitches and
+ *   gives an encoder step that's just starting time to arrive, and
+ * - not overlap the encoder (`encoder-lockout-ms` since its last step),
+ *   which covers longer disturbances such as the stick being nudged by
+ *   the hand on the knob.
+ *
+ * Movement already under way is never interrupted, so holding the stick
+ * while turning the knob doesn't drop the held arrow key or the cursor.
+ */
+static bool analog_joystick_tilt_accepted(struct analog_joystick_data *data,
+                                          const struct analog_joystick_config *cfg, int32_t dx,
+                                          int32_t dy, bool moving) {
+    if (moving) {
+        return true;
+    }
+
+    bool tilted = dx * dx + dy * dy > (int32_t)cfg->deadzone * cfg->deadzone;
+    bool encoder_busy = k_uptime_get_32() - last_encoder_ms < cfg->encoder_lockout_ms;
+
+    if (!tilted || encoder_busy) {
+        data->tilt_polls = 0;
+        return false;
+    }
+
+    if (data->tilt_polls < TILT_CONFIRM_POLLS) {
+        data->tilt_polls++;
+    }
+    return data->tilt_polls >= TILT_CONFIRM_POLLS;
+}
+
 static void analog_joystick_work_handler(struct k_work *work) {
     struct k_work_delayable *dwork = k_work_delayable_from_work(work);
     struct analog_joystick_data *data =
@@ -572,14 +640,20 @@ static void analog_joystick_work_handler(struct k_work *work) {
                                  &data->still_polls_y, raw_y, BIT(cfg->y_channel.resolution - 1),
                                  cfg);
 
+    bool moving = arrow_mode ? data->x_arrow_key != 0 || data->y_arrow_key != 0
+                             : !data->idle_synced;
+    bool accepted = analog_joystick_tilt_accepted(data, cfg, dx, dy, moving);
+    int32_t move_x = accepted ? dx : 0;
+    int32_t move_y = accepted ? dy : 0;
+
     if (arrow_mode) {
-        analog_joystick_update_arrow_keys(data, cfg, dx, dy);
+        analog_joystick_update_arrow_keys(data, cfg, move_x, move_y);
     } else {
         if (data->x_arrow_key != 0 || data->y_arrow_key != 0) {
             /* Layer changed mid-hold - don't leave an arrow key stuck down. */
             analog_joystick_release_arrow_keys(data);
         }
-        analog_joystick_update_mouse_move(data, cfg, dx, dy, dt_ms);
+        analog_joystick_update_mouse_move(data, cfg, move_x, move_y, dt_ms);
     }
 
     /*
@@ -627,6 +701,7 @@ static int analog_joystick_init(const struct device *dev) {
     data->last_poll_ms = k_uptime_get();
     data->x_arrow_key = 0;
     data->y_arrow_key = 0;
+    data->tilt_polls = 0;
     data->calibration_sum_x = 0;
     data->calibration_sum_y = 0;
     data->calibration_samples = 0;
@@ -656,6 +731,7 @@ static int analog_joystick_init(const struct device *dev) {
         .full_deflection = DT_INST_PROP(n, full_deflection),                                     \
         .poll_interval_ms = DT_INST_PROP(n, poll_interval_ms),                                   \
         .idle_poll_interval_ms = DT_INST_PROP(n, idle_poll_interval_ms),                         \
+        .encoder_lockout_ms = DT_INST_PROP(n, encoder_lockout_ms),                               \
         .arrow_layer = DT_INST_PROP(n, arrow_layer),                                             \
     };                                                                                           \
     DEVICE_DT_INST_DEFINE(n, analog_joystick_init, NULL, &analog_joystick_data_##n,               \

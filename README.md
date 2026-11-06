@@ -279,3 +279,7 @@ needs a rebuild and re-flash.
   needs changing.
 - `poll-interval-ms` / `idle-poll-interval-ms` — sampling rate while
   tilted / at rest. Lower is smoother but uses a bit more battery.
+- `encoder-lockout-ms` — how long after the volume knob's last step a new
+  tilt is ignored, so turning the knob can't trigger the joystick.
+  Movement already under way carries on. Raise it if stray movement still
+  appears just after you stop turning; `0` disables. Default `250`.

@@ -70,6 +70,14 @@ properties:
       Slower sampling interval used while the stick is at rest, to save
       power. Also bounds the extra latency before movement starts.
 
+  encoder-lockout-ms:
+    type: int
+    default: 250
+    description: |
+      How long after the last encoder step a new tilt is ignored, so
+      turning the knob can't trigger the joystick. Movement already under
+      way carries on. 0 disables.
+
   arrow-layer:
     type: int
     default: 1

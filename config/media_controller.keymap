@@ -96,20 +96,26 @@
      * triggers-per-rotation in the overlay) keeps every trigger on a
      * detent, so a knob resting between clicks can't jitter the volume.
      * Raise/lower the number of &kp taps to tune speed.
+     *
+     * tap-ms/wait-ms are kept short so a detent plays out faster than
+     * the next one arrives (~35ms each). Longer values make fast turns
+     * pile up in ZMK's behavior queue, so the volume keeps moving after
+     * the knob stops - see CONFIG_ZMK_BEHAVIORS_QUEUE_SIZE in
+     * media_controller.conf. If the TV misses steps, raise them a little.
      */
     vol_up_multi: vol_up_multi {
         compatible = "zmk,behavior-macro";
         #binding-cells = <0>;
-        wait-ms = <10>;
-        tap-ms = <20>;
+        wait-ms = <5>;
+        tap-ms = <10>;
         bindings = <&macro_tap &kp C_VOL_UP &kp C_VOL_UP>;
     };
 
     vol_dn_multi: vol_dn_multi {
         compatible = "zmk,behavior-macro";
         #binding-cells = <0>;
-        wait-ms = <10>;
-        tap-ms = <20>;
+        wait-ms = <5>;
+        tap-ms = <10>;
         bindings = <&macro_tap &kp C_VOL_DN &kp C_VOL_DN>;
     };
 

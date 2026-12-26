@@ -23,16 +23,18 @@ See "Modes" below for details.
 
 ## Repo layout
 
-- `config/west.yml` — points at upstream ZMK `main`. (Pinning to the last
-  tagged release, `v0.3.0`, was tried first but doesn't actually work
-  right now: the CI's Docker build image floats to whatever toolchain
-  `main` currently needs, so an old pinned Zephyr source hits unrelated
-  compiler-internal failures. `main` is the only branch guaranteed to
-  match the image, so we stay on it and suppress the one Kconfig warning
-  it currently trips - see `CONFIG_WARN_DEPRECATED=n` in
-  `media_controller.conf`, needed because ZMK's `main` branch briefly
-  treats using its own (still-required) KSCAN subsystem as deprecated
-  post-Zephyr-4.1-upgrade.)
+- `config/west.yml` — pins upstream ZMK to a known-good commit from
+  `main`, so upstream changes can't alter or break the firmware. To
+  update, set `revision` to a newer `main` commit, check that the build
+  passes, and re-test on the device. (The last tagged release, `v0.3.0`,
+  was tried first but doesn't work: the CI's Docker build image floats to
+  whatever toolchain `main` currently needs, so a much older Zephyr
+  source hits unrelated compiler-internal failures. If the pinned commit
+  ever starts failing that way, move it to a newer one.) We also suppress
+  the one Kconfig warning this version trips - see
+  `CONFIG_WARN_DEPRECATED=n` in `media_controller.conf`, needed because
+  ZMK still requires the KSCAN subsystem, which Zephyr 4.1 marks as
+  deprecated.
 - `config/media_controller.keymap` — key bindings + Bluetooth-profile
   combos
 - `config/media_controller.conf` — BLE/USB/pointing/power Kconfig options
@@ -69,7 +71,7 @@ AIN0/AIN5) are 2 of the board's only 3 SAADC-capable pins (confirmed
 against Nordic's official nRF52840 datasheet). play/pause and next moved
 onto D10/D16 (P0.09/P0.10, the chip's NFC1/NFC2 antenna pins) to free up
 A1/A2 for the joystick — that's electrically fine for plain digital
-buttons (`CONFIG_NFCT_PINS_AS_GPIOS=y` makes them usable as GPIO at all).
+buttons (`nfct-pins-as-gpios` in the overlay makes them usable as GPIO).
 This is the fix for an earlier revision that had the joystick on the NFC
 pins instead — analog reading is physically impossible there, so it had
 to fall back to a crude digital-threshold approximation. Real analog
@@ -242,8 +244,8 @@ below is independently checkable:
    to GND).
 3. **Encoder next.** Wire the encoder A/B pins and its push button. Turn
    it — volume should move in the OS; push should mute. If it moves the
-   wrong direction, swap the A/B wires (or swap the two args in
-   `sensor-bindings` in the keymap).
+   wrong direction, swap the A/B wires (or swap the two `bindings` of
+   `vol_knob` in the keymap).
 4. **Joystick last**, since it's the least tested part of this build.
    Wire X/Y to A1/A2 and the click button to A0. On macOS, watch the
    cursor: it should sit still at rest and move smoothly when tilted. If

@@ -5,7 +5,9 @@ manifest:
   projects:
     - name: zmk
       remote: zmkfirmware
-      revision: main
+      # Known-good commit from main (2026-12-06). Pinned so upstream changes
+      # can't alter or break the firmware; see README before updating.
+      revision: 603bc3c75759ae59ead26d7e772f91157833a2e8
       import: app/west.yml
   self:
     path: config
